@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import base64
 import ctypes
 import io
@@ -6,7 +5,6 @@ import json
 import math
 import os
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -16,9 +14,6 @@ from PIL import Image, ImageDraw, ImageFont
 os.environ.setdefault("DISPLAY", ":0")
 os.environ.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))
 os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
-
-PROTOCOL = "2025-06-18"
-VERSION = "0.1.3"
 
 # X11/XTest are already part of a normal Xfce/Xorg desktop.
 X11 = ctypes.CDLL("libX11.so.6")
@@ -97,7 +92,7 @@ def screenshot(args):
         path = os.path.join(td, "screen.png")
         p = subprocess.run(
             ["/usr/bin/xfce4-screenshooter", "-f", "-s", path],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+            capture_output=True, timeout=20, check=False,
             env=os.environ.copy(),
         )
         if p.returncode != 0 or not os.path.exists(path):
@@ -178,7 +173,7 @@ def mouse(args):
             if delta == 0:
                 return [{"type":"text","text":"{\"ok\":true,\"action\":\"scroll\"}"}]
             button = 4 if delta > 0 else 5
-            steps = max(1, min(50, int(math.ceil(abs(delta) / 120))))
+            steps = max(1, min(50, math.ceil(abs(delta) / 120)))
             for _ in range(steps):
                 XTST.XTestFakeButtonEvent(d, button, 1, 0); XTST.XTestFakeButtonEvent(d, button, 0, 0)
                 X11.XFlush(d); time.sleep(0.03)

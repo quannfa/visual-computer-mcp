@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-import argparse, json, subprocess
+import argparse
+import json
+import subprocess
+
 ap=argparse.ArgumentParser()
 ap.add_argument('command')
 ap.add_argument('server_name')
@@ -12,6 +15,7 @@ def rpc(i,m,params=None):
     return json.loads(p.stdout.readline())
 r=rpc(1,'initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'smoke','version':'1'}})
 assert r['result']['serverInfo']['name']==ns.server_name, r
+p.stdin.write(json.dumps({'jsonrpc':'2.0','method':'notifications/initialized','params':{}})+'\n'); p.stdin.flush()
 r=rpc(2,'tools/list')
 assert [t['name'] for t in r['result']['tools']]==['screenshot','click','mouse','keyboard'], r
 r=rpc(3,'tools/call',{'name':'screenshot','arguments':{'grid_rows':ns.grid_rows,'grid_cols':ns.grid_cols}})

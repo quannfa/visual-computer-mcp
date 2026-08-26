@@ -51,7 +51,8 @@ This separation keeps the server stateless and avoids coupling desktop control t
 - Key presses and hotkeys.
 - Identical MCP tool schema on Linux and Windows.
 - Stateless operation: no UI model, target cache, or interaction history is stored by the MCP.
-- Standard input/output transport; the server itself does not open a network listener.
+- Official Python MCP SDK protocol implementation.
+- Both standard input/output and Streamable HTTP transports.
 
 ## Tools
 
@@ -178,13 +179,13 @@ Prebuilt Debian packages are available from the project Releases page.
 Download:
 
 ```text
-visual-computer-mcp-linux_0.2.0_amd64.deb
+visual-computer-mcp-linux_0.3.0_amd64.deb
 ```
 
 Install:
 
 ```bash
-sudo apt install ./visual-computer-mcp-linux_0.2.0_amd64.deb
+sudo apt install ./visual-computer-mcp-linux_0.3.0_amd64.deb
 ```
 
 The package installs:
@@ -193,7 +194,7 @@ The package installs:
 /usr/bin/linux-visual-mcp
 ```
 
-Required Linux dependencies are declared by the package and installed by `apt` when available from the configured repositories.
+Required Linux system dependencies are declared by the package and installed by `apt` when available from the configured repositories. The launcher expects `uv` to be available on `PATH`; Python MCP SDK dependencies are resolved by `uv` and are not bundled into the Debian package.
 
 The controlled desktop must be an accessible X11 session. By default the launcher uses:
 
@@ -210,13 +211,13 @@ Existing environment values take precedence.
 Download:
 
 ```text
-visual-computer-mcp-windows-wsl_0.2.0_amd64.deb
+visual-computer-mcp-windows-wsl_0.3.0_amd64.deb
 ```
 
 Install it inside WSL:
 
 ```bash
-sudo apt install ./visual-computer-mcp-windows-wsl_0.2.0_amd64.deb
+sudo apt install ./visual-computer-mcp-windows-wsl_0.3.0_amd64.deb
 ```
 
 The package installs:
@@ -231,6 +232,7 @@ Requirements:
 - Windows interoperability enabled in WSL.
 - Windows PowerShell available at the standard Windows path exposed through `/mnt/c`.
 - An active Windows desktop session.
+- `uv` available on `PATH`.
 
 The Windows backend controls the Windows host desktop, not a Linux GUI inside WSL.
 
@@ -248,18 +250,41 @@ Windows via WSL:
 windows-visual-mcp
 ```
 
-The process is an MCP JSON-RPC server over standard input/output. When started directly in a terminal it waits for protocol messages on stdin.
+The default transport is standard input/output. When started directly without transport arguments, the process waits for MCP messages on stdin.
 
-A minimal protocol check can be performed with:
+### Streamable HTTP
+
+The same server can expose the official MCP Streamable HTTP transport. For example, on Linux:
 
 ```bash
-printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | linux-visual-mcp
+linux-visual-mcp --transport streamable-http --host 0.0.0.0 --port 8000
 ```
 
-Use `windows-visual-mcp` instead for the Windows-via-WSL package.
+The MCP endpoint is then:
+
+```text
+http://<host>:8000/mcp
+```
+
+`--transport http` is accepted as a shorthand for `streamable-http`. The default HTTP bind address is `127.0.0.1`, the default port is `8000`, and the default endpoint path is `/mcp`. Change the path with `--path`.
+
+The HTTP transport uses the official Python MCP SDK in stateless mode with JSON responses. The stdio and HTTP transports expose the same four tools.
+
+### Protocol check
+
+From a source checkout, run the stdio smoke test with:
+
+```bash
+uv run python tests/smoke.py /usr/bin/linux-visual-mcp linux-visual-mcp
+```
+
+The test performs the MCP initialize/initialized handshake in order, lists the four tools, and exercises `screenshot`. Use `/usr/bin/windows-visual-mcp windows-visual-mcp` for the Windows-via-WSL package.
+
+The Streamable HTTP protocol path can be checked with:
+
+```bash
+uv run python tests/http_protocol.py /usr/bin/linux-visual-mcp linux-visual-mcp
+```
 
 ## Platform implementation
 
@@ -304,7 +329,7 @@ Important considerations:
 - Windows Unicode text entry temporarily uses the clipboard. Although the implementation attempts to restore the previous clipboard contents and does not return them as MCP output, sensitive clipboard contents should still be treated cautiously.
 - Run the MCP only in environments where the process invoking it is trusted.
 
-The server itself communicates over stdin/stdout and does not bind a TCP or HTTP port.
+When HTTP transport is enabled, bind it only to a trusted interface/network and apply network-level access control as appropriate. Treat HTTP access to this MCP as equivalent to interactive desktop access.
 
 ## Deliberate limitations
 
@@ -328,40 +353,43 @@ Those features are outside the scope of this MCP. Its responsibility is limited 
 Build both Debian packages:
 
 ```bash
-./build-deb.sh all 0.2.0
+./build-deb.sh all 0.3.0
 ```
 
 Build only Linux:
 
 ```bash
-./build-deb.sh linux 0.2.0
+./build-deb.sh linux 0.3.0
 ```
 
 Build only Windows via WSL:
 
 ```bash
-./build-deb.sh windows-wsl 0.2.0
+./build-deb.sh windows-wsl 0.3.0
 ```
 
 Outputs:
 
 ```text
-dist/visual-computer-mcp-linux_0.2.0_amd64.deb
-dist/visual-computer-mcp-windows-wsl_0.2.0_amd64.deb
+dist/visual-computer-mcp-linux_0.3.0_amd64.deb
+dist/visual-computer-mcp-windows-wsl_0.3.0_amd64.deb
 ```
 
 ## Source layout
 
 ```text
+pyproject.toml
 src/visual_computer_mcp/server.py
 src/visual_computer_mcp/backends/linux_x11.py
 src/visual_computer_mcp/backends/windows_wsl.py
 skill/SKILL.md
 tests/smoke.py
+tests/http_protocol.py
+uv.lock
 build-deb.sh
 ```
 
-The shared server owns the MCP protocol and tool schema. Platform-specific screenshot and input implementations live in the backend modules.
+The shared server uses the official Python MCP SDK for protocol handling, tool schema generation, stdio transport, and Streamable HTTP transport. Platform-specific screenshot and input implementations live in the backend modules.
 
 ## License
 

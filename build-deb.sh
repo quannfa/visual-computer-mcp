@@ -2,7 +2,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TARGET=${1:-all}
-VER=${2:-0.2.0}
+VER=${2:-0.3.0}
 mkdir -p "$ROOT/build" "$ROOT/dist"
 
 build_one() {
@@ -12,7 +12,7 @@ build_one() {
         pkgname="visual-computer-mcp-linux"
         cmd="linux-visual-mcp"
         backend="linux-x11"
-        depends="python3, python3-pil, xfce4-screenshooter, libx11-6, libxtst6"
+        depends="python3, xfce4-screenshooter, libx11-6, libxtst6"
         desc="Minimal stateless visual Computer Use MCP for Linux X11"
         ;;
       windows-wsl)
@@ -45,7 +45,11 @@ export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user
 EOF
     fi
     cat >> "$pkg/usr/bin/$cmd" <<'EOF'
-exec /usr/bin/python3 -m visual_computer_mcp.server "$@"
+if ! command -v uv >/dev/null 2>&1; then
+  echo "visual-computer-mcp requires uv on PATH" >&2
+  exit 127
+fi
+exec uv run --quiet --no-project --with 'mcp>=2.1.1,<3' --with 'Pillow>=10' python -m visual_computer_mcp.server "$@"
 EOF
     chmod 755 "$pkg/usr/bin/$cmd"
     cat > "$pkg/DEBIAN/control" <<EOF

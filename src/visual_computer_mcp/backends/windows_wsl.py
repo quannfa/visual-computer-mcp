@@ -1,22 +1,15 @@
-#!/usr/bin/env python3
 import base64
 import json
-import os
 import subprocess
-import sys
-import textwrap
 
 PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-PROTOCOL = "2025-06-18"
-VERSION = "0.1.2"
-
 
 def ps(command: str, timeout: int = 30) -> str:
     command = "$ErrorActionPreference=\'Stop\';$ProgressPreference=\'SilentlyContinue\';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" + command
     encoded = base64.b64encode(command.encode("utf-16le")).decode("ascii")
     p = subprocess.run(
         [PS, "-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-EncodedCommand", encoded],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+        capture_output=True, timeout=timeout, check=False,
     )
     if p.returncode:
         err = p.stderr.decode("utf-8", "replace").strip()

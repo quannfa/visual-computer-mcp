@@ -1,26 +1,25 @@
-#!/usr/bin/env python3
 import argparse
 import importlib
-import json
 import os
-import sys
+from typing import Annotated, Literal
 
-PROTOCOL = "2025-06-18"
-VERSION = "0.2.0"
+from mcp.server import MCPServer
+from mcp.types import CallToolResult, ImageContent, TextContent
+from pydantic import Field
 
-TOOLS = [
-    {"name":"screenshot","description":"Capture the full desktop and optionally overlay a caller-selected visual grid. The MCP does not crop, OCR, localize, or interpret UI elements.","inputSchema":{"type":"object","properties":{"grid_rows":{"type":"integer","minimum":0,"maximum":200},"grid_cols":{"type":"integer","minimum":0,"maximum":200}},"additionalProperties":False}},
-    {"name":"click","description":"Move the pointer to an absolute desktop coordinate and click.","inputSchema":{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"button":{"type":"string","enum":["left","right","middle"],"default":"left"},"count":{"type":"integer","minimum":1,"maximum":3,"default":1}},"required":["x","y"],"additionalProperties":False}},
-    {"name":"mouse","description":"Perform a basic mouse action: move, scroll, or left-button drag using absolute desktop coordinates.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["move","scroll","drag"]},"x":{"type":"integer"},"y":{"type":"integer"},"to_x":{"type":"integer"},"to_y":{"type":"integer"},"delta":{"type":"integer"},"duration_ms":{"type":"integer","minimum":0,"maximum":5000,"default":300}},"required":["action"],"additionalProperties":False}},
-    {"name":"keyboard","description":"Send keyboard input to the active desktop application. Supports text entry and key/hotkey events.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["type","press","hotkey"]},"text":{"type":"string"},"keys":{"oneOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]}},"required":["action"],"additionalProperties":False}},
-]
+VERSION = "0.3.0"
+
+GridSize = Annotated[int, Field(ge=0, le=200)]
+ClickCount = Annotated[int, Field(ge=1, le=3)]
+DragDuration = Annotated[int, Field(ge=0, le=5000)]
 
 BACKENDS = {
     "linux-x11": "visual_computer_mcp.backends.linux_x11",
     "windows-wsl": "visual_computer_mcp.backends.windows_wsl",
 }
 
-def detect_backend():
+
+def detect_backend() -> str:
     forced = os.environ.get("VISUAL_COMPUTER_MCP_BACKEND")
     if forced:
         if forced not in BACKENDS:
@@ -32,58 +31,150 @@ def detect_backend():
             return "windows-wsl"
     if os.environ.get("DISPLAY") or os.path.exists("/tmp/.X11-unix"):
         return "linux-x11"
-    raise RuntimeError("cannot auto-detect backend; set VISUAL_COMPUTER_MCP_BACKEND=linux-x11|windows-wsl")
+    raise RuntimeError(
+        "cannot auto-detect backend; set "
+        "VISUAL_COMPUTER_MCP_BACKEND=linux-x11|windows-wsl"
+    )
 
-def reply(mid, result=None, error=None):
-    obj = {"jsonrpc":"2.0","id":mid}
-    if error is not None:
-        obj["error"] = error
-    else:
-        obj["result"] = result
-    sys.stdout.write(json.dumps(obj,separators=(",",":"),ensure_ascii=False)+"\n")
-    sys.stdout.flush()
 
-def run(backend_name):
-    backend = importlib.import_module(BACKENDS[backend_name])
-    handlers = backend.HANDLERS
-    server_name = backend.SERVER_NAME
-    for line in sys.stdin:
-        mid = None
-        try:
-            msg = json.loads(line)
-            method = msg.get("method")
-            mid = msg.get("id")
-            if method == "initialize":
-                reply(mid,{"protocolVersion":msg.get("params",{}).get("protocolVersion",PROTOCOL),"capabilities":{"tools":{}},"serverInfo":{"name":server_name,"version":VERSION}})
-            elif method == "tools/list":
-                reply(mid,{"tools":TOOLS})
-            elif method == "tools/call":
-                p = msg.get("params",{})
-                name = p.get("name")
-                args = p.get("arguments") or {}
-                if name not in handlers:
-                    raise ValueError(f"unknown tool: {name}")
-                try:
-                    reply(mid,{"content":handlers[name](args),"isError":False})
-                except Exception as e:
-                    reply(mid,{"content":[{"type":"text","text":str(e)}],"isError":True})
-            elif method == "ping":
-                reply(mid,{})
-            elif mid is not None:
-                reply(mid,error={"code":-32601,"message":"Method not found"})
-        except Exception as e:
-            if mid is not None:
-                reply(mid,error={"code":-32603,"message":str(e)})
+BACKEND_NAME = detect_backend()
+_backend = importlib.import_module(BACKENDS[BACKEND_NAME])
+_handlers = _backend.HANDLERS
 
-def main():
+mcp = MCPServer(
+    name=_backend.SERVER_NAME,
+    version=VERSION,
+    instructions=(
+        "Minimal stateless visual Computer Use server. Use screenshot to observe "
+        "the desktop, then click/mouse/keyboard to interact, and screenshot again "
+        "to verify the result."
+    ),
+)
+
+
+def _content_result(blocks: list[dict]) -> CallToolResult:
+    content = []
+    for block in blocks:
+        kind = block.get("type")
+        if kind == "text":
+            content.append(TextContent(type="text", text=str(block.get("text", ""))))
+        elif kind == "image":
+            content.append(
+                ImageContent(
+                    type="image",
+                    data=str(block["data"]),
+                    mime_type=str(block.get("mimeType", "image/png")),
+                )
+            )
+        else:
+            raise ValueError(f"unsupported backend content type: {kind!r}")
+    return CallToolResult(content=content)
+
+
+@mcp.tool(structured_output=False)
+def screenshot(grid_rows: GridSize = 0, grid_cols: GridSize = 0) -> CallToolResult:
+    """Capture the full desktop, optionally with a uniform visual grid overlay."""
+    return _content_result(
+        _handlers["screenshot"]({"grid_rows": grid_rows, "grid_cols": grid_cols})
+    )
+
+
+@mcp.tool(structured_output=False)
+def click(
+    x: int,
+    y: int,
+    button: Literal["left", "right", "middle"] = "left",
+    count: ClickCount = 1,
+) -> CallToolResult:
+    """Move the pointer to an absolute desktop coordinate and click."""
+    return _content_result(
+        _handlers["click"]({"x": x, "y": y, "button": button, "count": count})
+    )
+
+
+@mcp.tool(structured_output=False)
+def mouse(
+    action: Literal["move", "scroll", "drag"],
+    x: int | None = None,
+    y: int | None = None,
+    to_x: int | None = None,
+    to_y: int | None = None,
+    delta: int | None = None,
+    duration_ms: DragDuration = 300,
+) -> CallToolResult:
+    """Move, scroll, or left-button drag using absolute desktop coordinates."""
+    args = {"action": action, "duration_ms": duration_ms}
+    for key, value in {
+        "x": x,
+        "y": y,
+        "to_x": to_x,
+        "to_y": to_y,
+        "delta": delta,
+    }.items():
+        if value is not None:
+            args[key] = value
+    return _content_result(_handlers["mouse"](args))
+
+
+@mcp.tool(structured_output=False)
+def keyboard(
+    action: Literal["type", "press", "hotkey"],
+    text: str | None = None,
+    keys: str | list[str] | None = None,
+) -> CallToolResult:
+    """Type text, press a key, or send a hotkey to the active application."""
+    args = {"action": action}
+    if text is not None:
+        args["text"] = text
+    if keys is not None:
+        args["keys"] = keys
+    return _content_result(_handlers["keyboard"](args))
+
+
+def main() -> None:
     ap = argparse.ArgumentParser(description="Minimal stateless visual Computer Use MCP")
-    ap.add_argument("--backend", choices=sorted(BACKENDS))
+    ap.add_argument(
+        "--transport",
+        choices=["stdio", "streamable-http", "http"],
+        default=os.environ.get("VISUAL_COMPUTER_MCP_TRANSPORT", "stdio"),
+    )
+    ap.add_argument(
+        "--host",
+        default=os.environ.get("VISUAL_COMPUTER_MCP_HOST", "127.0.0.1"),
+        help="Streamable HTTP bind host",
+    )
+    ap.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("VISUAL_COMPUTER_MCP_PORT", "8000")),
+        help="Streamable HTTP bind port",
+    )
+    ap.add_argument(
+        "--path",
+        default=os.environ.get("VISUAL_COMPUTER_MCP_PATH", "/mcp"),
+        help="Streamable HTTP endpoint path",
+    )
     ap.add_argument("--version", action="store_true")
     ns = ap.parse_args()
+
     if ns.version:
         print(VERSION)
         return
-    run(ns.backend or detect_backend())
+
+    transport = "streamable-http" if ns.transport == "http" else ns.transport
+    if transport == "stdio":
+        mcp.run(transport="stdio")
+        return
+
+    mcp.run(
+        transport="streamable-http",
+        host=ns.host,
+        port=ns.port,
+        streamable_http_path=ns.path,
+        stateless_http=True,
+        json_response=True,
+    )
+
 
 if __name__ == "__main__":
     main()
